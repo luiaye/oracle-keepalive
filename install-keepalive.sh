@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
-# keepalive 服务安装 / 卸载 / 查看状态脚本（交互式）
-# 来源：129.203.165.87 的 /opt/keepalive/keepalive.sh 与 /etc/systemd/system/keepalive.service（2026-11-30 原样）
-# 用法：sudo bash install-keepalive.sh，然后按菜单选择
+# keepalive 服务安装 / 卸载 / 查看状态脚本（交互式 + 一键模式）
+# 来源：129.203.165.87 的 /opt/keepalive/keepalive.sh（2026-11-30 原样内嵌）
+#
+# 用法：
+#   交互菜单：  sudo bash install-keepalive.sh
+#   一键安装：  sudo bash install-keepalive.sh install
+#   一键卸载：  sudo bash install-keepalive.sh uninstall
+#   查看状态：  sudo bash install-keepalive.sh status
+#   自定义参数安装：sudo MIN_INTERVAL=600 MAX_INTERVAL=1800 \
+#                    CPU_LOAD_MIN_PERCENT=5 CPU_LOAD_MAX_PERCENT=25 \
+#                    bash install-keepalive.sh install
 # 卸载会停止服务、删除服务文件、脚本 keepalive.sh 与 /opt/keepalive 目录，并询问是否删除日志
 set -euo pipefail
 
@@ -9,10 +17,47 @@ SERVICE_FILE=/etc/systemd/system/keepalive.service
 SCRIPT_FILE=/opt/keepalive/keepalive.sh
 LOG_FILE=/var/log/keepalive.log
 
+# 安装参数（可通过环境变量覆盖，安装时写入 service 文件）
+MIN_INTERVAL="${MIN_INTERVAL:-300}"
+MAX_INTERVAL="${MAX_INTERVAL:-1200}"
+CPU_LOAD_MIN_PERCENT="${CPU_LOAD_MIN_PERCENT:-10}"
+CPU_LOAD_MAX_PERCENT="${CPU_LOAD_MAX_PERCENT:-40}"
+CPU_MIN_SEC="${CPU_MIN_SEC:-5}"
+CPU_MAX_SEC="${CPU_MAX_SEC:-30}"
+CPU_CORES_PERCENT="${CPU_CORES_PERCENT:-100}"
+MEM_LOAD_MIN_PERCENT="${MEM_LOAD_MIN_PERCENT:-5}"
+MEM_LOAD_MAX_PERCENT="${MEM_LOAD_MAX_PERCENT:-20}"
+MEM_HOLD_SEC="${MEM_HOLD_SEC:-10}"
+NET_TARGETS="${NET_TARGETS:-https://www.google.com,https://www.cloudflare.com,https://www.wikipedia.org}"
+NET_REQUESTS_PER_ROUND="${NET_REQUESTS_PER_ROUND:-2}"
+
 if [ "$(id -u)" -ne 0 ]; then
     echo "请用 root 运行：sudo bash $0" >&2
     exit 1
 fi
+
+install_deps() {
+    local missing=()
+    command -v curl >/dev/null 2>&1 || missing+=(curl)
+    command -v stress-ng >/dev/null 2>&1 || missing+=(stress-ng)
+    command -v python3 >/dev/null 2>&1 || missing+=(python3)
+    if [ "${#missing[@]}" -eq 0 ]; then
+        return 0
+    fi
+    echo "==> 安装依赖：${missing[*]}"
+    if command -v apt-get >/dev/null 2>&1; then
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -qq >/dev/null 2>&1 || true
+        apt-get install -y "${missing[@]}" >/dev/null 2>&1 || \
+            apt-get install -y curl python3 >/dev/null 2>&1 || true
+    elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y "${missing[@]}" >/dev/null 2>&1 || true
+    elif command -v yum >/dev/null 2>&1; then
+        yum install -y "${missing[@]}" >/dev/null 2>&1 || true
+    else
+        echo "未找到支持的包管理器，跳过依赖安装（keepalive 自带 bash/Python 兜底）"
+    fi
+}
 
 show_status() {
     if systemctl is-active --quiet keepalive.service 2>/dev/null; then
@@ -25,6 +70,7 @@ show_status() {
 }
 
 do_install() {
+    install_deps
     echo "==> 写 /opt/keepalive/keepalive.sh"
     mkdir -p /opt/keepalive
     cat > /opt/keepalive/keepalive.sh <<'KEEPALIVE_SH_EOF'
@@ -139,7 +185,9 @@ KEEPALIVE_SH_EOF
     chmod +x /opt/keepalive/keepalive.sh
 
     echo "==> 写 /etc/systemd/system/keepalive.service"
-    cat > /etc/systemd/system/keepalive.service <<'KEEPALIVE_SVC_EOF'
+    # 注意：这里用不加引号的 heredoc，让 ${VAR:-默认值} 在安装时展开，
+    # 这样通过环境变量传入的自定义参数会被写进 service 文件。
+    cat > /etc/systemd/system/keepalive.service <<KEEPALIVE_SVC_EOF
 [Unit]
 Description=Keepalive resource activity service
 After=network-online.target
@@ -150,18 +198,18 @@ Type=simple
 ExecStart=/opt/keepalive/keepalive.sh
 Restart=always
 RestartSec=30
-Environment=MIN_INTERVAL=300
-Environment=MAX_INTERVAL=1200
-Environment=CPU_LOAD_MIN_PERCENT=10
-Environment=CPU_LOAD_MAX_PERCENT=40
-Environment=CPU_MIN_SEC=5
-Environment=CPU_MAX_SEC=30
-Environment=CPU_CORES_PERCENT=100
-Environment=MEM_LOAD_MIN_PERCENT=5
-Environment=MEM_LOAD_MAX_PERCENT=20
-Environment=MEM_HOLD_SEC=10
-Environment=NET_TARGETS=https://www.google.com,https://www.cloudflare.com,https://www.wikipedia.org
-Environment=NET_REQUESTS_PER_ROUND=2
+Environment=MIN_INTERVAL=${MIN_INTERVAL:-300}
+Environment=MAX_INTERVAL=${MAX_INTERVAL:-1200}
+Environment=CPU_LOAD_MIN_PERCENT=${CPU_LOAD_MIN_PERCENT:-10}
+Environment=CPU_LOAD_MAX_PERCENT=${CPU_LOAD_MAX_PERCENT:-40}
+Environment=CPU_MIN_SEC=${CPU_MIN_SEC:-5}
+Environment=CPU_MAX_SEC=${CPU_MAX_SEC:-30}
+Environment=CPU_CORES_PERCENT=${CPU_CORES_PERCENT:-100}
+Environment=MEM_LOAD_MIN_PERCENT=${MEM_LOAD_MIN_PERCENT:-5}
+Environment=MEM_LOAD_MAX_PERCENT=${MEM_LOAD_MAX_PERCENT:-20}
+Environment=MEM_HOLD_SEC=${MEM_HOLD_SEC:-10}
+Environment=NET_TARGETS=${NET_TARGETS:-https://www.google.com,https://www.cloudflare.com,https://www.wikipedia.org}
+Environment=NET_REQUESTS_PER_ROUND=${NET_REQUESTS_PER_ROUND:-2}
 
 [Install]
 WantedBy=multi-user.target
@@ -220,19 +268,27 @@ do_view_status() {
     systemctl status keepalive.service --no-pager || true
 }
 
-# ---- 主菜单 ----
-show_status
-echo
-echo "请选择操作："
-echo "  1) 安装服务"
-echo "  2) 卸载服务"
-echo "  3) 查看服务状态"
-echo "  0) 退出"
-read -rp "输入数字 [0-3]: " choice
-case "$choice" in
-    1) do_install ;;
-    2) do_uninstall ;;
-    3) do_view_status ;;
-    0) echo "已退出" ;;
-    *) echo "无效选择，退出" >&2; exit 1 ;;
+# ---- 入口：带参数则直接执行，无参数显示交互菜单 ----
+case "${1:-}" in
+    install) do_install ;;
+    uninstall) do_uninstall ;;
+    status) do_view_status ;;
+    "")
+        show_status
+        echo
+        echo "请选择操作："
+        echo "  1) 安装服务"
+        echo "  2) 卸载服务"
+        echo "  3) 查看服务状态"
+        echo "  0) 退出"
+        read -rp "输入数字 [0-3]: " choice
+        case "$choice" in
+            1) do_install ;;
+            2) do_uninstall ;;
+            3) do_view_status ;;
+            0) echo "已退出" ;;
+            *) echo "无效选择，退出" >&2; exit 1 ;;
+        esac
+        ;;
+    *) echo "用法：$0 [install|uninstall|status]" >&2; exit 1 ;;
 esac
