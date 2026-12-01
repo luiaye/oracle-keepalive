@@ -17,9 +17,13 @@ Oracle 云免费实例保活脚本：通过随机 CPU / 内存 / 网络活动，
 
 ## 使用方法
 
+一键下载并运行：
+
 ```bash
-sudo bash install-keepalive.sh
+curl -fsSL https://raw.githubusercontent.com/luiaye/oracle-keepalive/refs/heads/main/install-keepalive.sh -o install-keepalive.sh && sudo bash install-keepalive.sh
 ```
+
+脚本会下载到当前目录，以后想卸载或查看状态时直接再跑 `sudo bash install-keepalive.sh` 即可，无需重新下载。
 
 运行后显示当前状态，并出现菜单：
 
